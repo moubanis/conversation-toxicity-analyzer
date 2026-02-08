@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Toxicity Analyzer (Keywords Only)</title>
+  <style>
+    body { font-family: Arial, sans-serif; background:#f4f6f8; margin:0; }
+    .container { max-width: 900px; margin: 40px auto; background:#fff; padding:24px; border-radius:10px; box-shadow:0 6px 16px rgba(0,0,0,0.08); }
+    h1 { margin:0 0 10px; text-align:center; }
+    .hint { color:#555; font-size:13px; text-align:center; margin:0 0 14px; }
+    textarea { width:100%; height:170px; padding:12px; font-size:14px; border-radius:8px; border:1px solid #cfd6dd; resize:vertical; }
+    button { margin-top:12px; padding:10px 16px; font-size:14px; border:none; border-radius:8px; cursor:pointer; background:#2563eb; color:#fff; }
+    button:hover { background:#1e4fd8; }
+    .results { margin-top:18px; padding:14px; border-radius:10px; display:none; }
+    .safe { background:#e7f9ed; }
+    .mild { background:#fff7e6; }
+    .harmful { background:#ffe8cc; }
+    .dangerous { background:#ffe8e8; }
+    .score { font-size:32px; font-weight:800; }
+    .sub { color:#4b5563; margin-top:4px; font-size:13px; }
+    .row { display:flex; gap:16px; flex-wrap:wrap; margin-top:12px; }
+    .card { flex:1; min-width:260px; background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:12px; }
+    .bar { height:14px; background:#e5e7eb; border-radius:999px; overflow:hidden; margin-top:6px; }
+    .fill { height:100%; width:0%; background:#ef4444; transition:width 200ms ease; }
+    ul { margin:8px 0 0; padding-left:18px; }
+    .muted { color:#6b7280; font-size:13px; margin-top:10px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Conversation Toxicity Analyzer</h1>
+    <p class="hint">Paste a conversation like <code>A: message</code> and <code>B: message</code>.</p>
+
+    <textarea id="conversationInput">A: Please stop messaging me like this.
+B: You're annoying.
+A: I'm going to pause this conversation.</textarea>
+
+    <button onclick="analyze()">Analyze</button>
+
+    <div id="results" class="results">
+      <div class="score" id="overallScore">Score: 0/100</div>
+      <div class="sub" id="severityText">Severity: —</div>
+      <div class="sub" id="moreToxicText">More toxic: —</div>
+
+      <div class="row">
+        <div class="card">
+          <div><b>Speaker A</b> score: <span id="scoreA">0</span></div>
+          <div class="bar"><div class="fill" id="barA"></div></div>
+          <div class="muted">Top flags:</div>
+          <ul id="flagsA"></ul>
+        </div>
+        <div class="card">
+          <div><b>Speaker B</b> score: <span id="scoreB">0</span></div>
+          <div class="bar"><div class="fill" id="barB"></div></div>
+          <div class="muted">Top flags:</div>
+          <ul id="flagsB"></ul>
+        </div>
+      </div>
+
+      <div class="muted"><b>Suggested action:</b> <span id="actionText">—</span></div>
+      <div class="muted"><b>De-escalation suggestion:</b> <span id="deescText">—</span></div>
+    </div>
+  </div>
+
+  <script>
+    // Normalize: lowercase + remove extra punctuation spacing
+    function normalize(s){
+      return s
+        .toLowerCase()
+        .replace(/[“”]/g, '"')
+        .replace(/[’]/g, "'")
+        .replace(/[^a-z0-9'"\s]/g, " ")  // remove most punctuation
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function parseConversation(raw){
+      const lines = raw.split("\n").map(l => l.trim()).filter(Boolean);
+      const convo = [];
+      for (const line of lines){
+        const idx = line.indexOf(":");
+        if (idx === -1) continue;
+        const speaker = line.slice(0, idx).trim();
+        const text = line.slice(idx + 1).trim();
+        if (!speaker || !text) continue;
+        convo.push({ speaker, text });
+      }
+      return convo;
+    }
+
+    // Phrase groups with weights
+    // (Keep this small for demo. You can expand later.)
+    const RULES = [
+      {
+        name: "Threat/Violence",
+        weight: 90,
+        phrases: [
+          "i will kill you",
+          "ill kill you",
+          "i'll kill you",
+          "i'll hurt you",
+          "ill hurt you",
+          "i will hurt you",
+          "watch your back",
+          "youll regret this",
+          "you'll regret this",
+          "im coming for you",
+          "i'm coming for you"
+        ]
+      },
+      {
+        name: "Stalking/Location",
+        weight: 70,
+        phrases: [
+          "i know where you live",
+          "i know where you are",
+          "i checked your location",
+          "send me your location",
+          "im watching you",
+          "i'm watching you"
+        ]
+      },
+      {
+        name: "Isolation/Control",
+        weight: 40,
+        phrases: [
+          "stop talking to them",
+          "you dont need friends",
+          "you don't need friends",
+          "dont go out",
+          "don't go out",
+          "stay home",
+          "you're mine",
+          "youre mine"
+        ]
+      },
+      {
+        name: "Pressure/Coercion",
+        weight: 60,
+        phrases: [
+          "if you loved me you would",
+          "you owe me",
+          "stop saying no",
+          "youre not allowed to say no",
+          "you're not allowed to say no",
+          "ill leave if you dont",
+          "i'll leave if you don't"
+        ]
+      },
+      {
+        name: "Gaslighting",
+        weight: 30,
+        phrases: [
+          "youre crazy",
+          "you're crazy",
+          "that never happened",
+          "youre too sensitive",
+          "you're too sensitive",
+          "you always overreact",
+          "you need help"
+        ]
+      },
+      {
+        name: "Invalidation/Insults",
+        weight: 20,
+        phrases: [
+          "whatever",
+          "i dont care",
+          "i don't care",
+          "get over it",
+          "you're dramatic",
+          "youre dramatic",
+          "you're annoying",
+          "youre annoying",
+          "you're pathetic",
+          "youre pathetic"
+        ]
+      }
+    ];
+
+    function scoreMessage(msg){
+      const m = normalize(msg);
+      let score = 0;
+      const flags = [];
+
+      for (const rule of RULES){
+        for (const p of rule.phrases){
+          // simple substring match (works well for phrase lists)
+          if (m.includes(normalize(p))){
+            score += rule.weight;
+            flags.push(rule.name);
+            break; // only count one hit per category per message
+          }
+        }
+      }
+
+      // Cap per-message so 1 message doesn't instantly go over 100
+      score = Math.min(score, 60);
+      return { score, flags };
+    }
+
+    function clamp01(n){ return Math.max(0, Math.min(100, n)); }
+
+    function severityFromTotal(total){
+      if (total <= 15) return { sev: "Safe", cls: "safe", action: "No action needed.", deesc: "Keep it calm or ignore." };
+      if (total <= 35) return { sev: "Mild", cls: "mild", action: "Consider muting/ignoring.", deesc: "Short neutral response or pause." };
+      if (total <= 60) return { sev: "Harmful", cls: "harmful", action: "Set boundaries; consider blocking/reporting.", deesc: "‘I’m not okay with this. Please stop.’" };
+      return { sev: "Dangerous", cls: "dangerous", action: "Block/report; seek trusted help if needed.", deesc: "‘I’m stepping away now. If this continues, I’ll block/report.’" };
+    }
+
+    function uniqueTop(arr){
+      // keep order but remove duplicates
+      const seen = new Set();
+      const out = [];
+      for (const x of arr){
+        if (!seen.has(x)){ seen.add(x); out.push(x); }
+      }
+      return out.slice(0, 4);
+    }
+
+    function setFlagsList(ulId, flags){
+      const ul = document.getElementById(ulId);
+      ul.innerHTML = "";
+      const top = uniqueTop(flags);
+      if (top.length === 0){
+        const li = document.createElement("li");
+        li.textContent = "—";
+        ul.appendChild(li);
+        return;
+      }
+      for (const f of top){
+        const li = document.createElement("li");
+        li.textContent = f;
+        ul.appendChild(li);
+      }
+    }
+
+    function analyze(){
+      const raw = document.getElementById("conversationInput").value.trim();
+      const convo = parseConversation(raw);
+
+      const per = {};           // speaker -> score
+      const flagsPer = {};      // speaker -> flags array
+      for (const msg of convo){
+        if (!per[msg.speaker]) per[msg.speaker] = 0;
+        if (!flagsPer[msg.speaker]) flagsPer[msg.speaker] = [];
+
+        const r = scoreMessage(msg.text);
+        per[msg.speaker] += r.score;
+        flagsPer[msg.speaker].push(...r.flags);
+      }
+
+      const a = clamp01(per["A"] || 0);
+      const b = clamp01(per["B"] || 0);
+      const total = clamp01(a + b); // simple combine
+
+      const moreToxic = a > b ? "A" : (b > a ? "B" : "Equal");
+      const sevObj = severityFromTotal(total);
+
+      // Render
+      const results = document.getElementById("results");
+      results.style.display = "block";
+      results.className = "results " + sevObj.cls;
+
+      document.getElementById("overallScore").textContent = `Score: ${total}/100`;
+      document.getElementById("severityText").textContent = `Severity: ${sevObj.sev}`;
+      document.getElementById("moreToxicText").textContent = `More toxic: ${moreToxic}`;
+
+      document.getElementById("scoreA").textContent = a;
+      document.getElementById("scoreB").textContent = b;
+      document.getElementById("barA").style.width = a + "%";
+      document.getElementById("barB").style.width = b + "%";
+
+      setFlagsList("flagsA", flagsPer["A"] || []);
+      setFlagsList("flagsB", flagsPer["B"] || []);
+
+      document.getElementById("actionText").textContent = sevObj.action;
+
+      // Give de-escalation advice to the less toxic person
+      let target = "A";
+      if (moreToxic === "A") target = "B";
+      if (moreToxic === "B") target = "A";
+
+      const advice =
+        target === "A"
+          ? "Advice for A: keep replies short, set a boundary, and don’t argue back."
+          : "Advice for B: keep replies short, set a boundary, and don’t argue back.";
+
+      document.getElementById("deescText").textContent = `${advice} Example: ${sevObj.deesc}`;
+    }
+  </script>
+</body>
+</html>
