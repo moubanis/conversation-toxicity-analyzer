@@ -4,22 +4,38 @@
   <meta charset="UTF-8" />
   <title>Toxicity Analyzer (Keywords Only)</title>
   <style>
+
+    /* Styling the page look */
     body { font-family: Arial, sans-serif; background:#f4f6f8; margin:0; }
+
+    /* Implementing the color, bg and margin  (sizing)*/
     .container { max-width: 900px; margin: 40px auto; background:#fff; padding:24px; border-radius:10px; box-shadow:0 6px 16px rgba(0,0,0,0.08); }
     h1 { margin:0 0 10px; text-align:center; }
     .hint { color:#555; font-size:13px; text-align:center; margin:0 0 14px; }
+
+    /*Creating a text input box*/
     textarea { width:100%; height:170px; padding:12px; font-size:14px; border-radius:8px; border:1px solid #cfd6dd; resize:vertical; }
+    /* Creating an analysis button */
     button { margin-top:12px; padding:10px 16px; font-size:14px; border:none; border-radius:8px; cursor:pointer; background:#2563eb; color:#fff; }
     button:hover { background:#1e4fd8; }
+    /* Creating the result box and its only visible when analysis is done*/
     .results { margin-top:18px; padding:14px; border-radius:10px; display:none; }
+    
+    /* Setting the background */
     .safe { background:#e7f9ed; }
     .mild { background:#fff7e6; }
     .harmful { background:#ffe8cc; }
     .dangerous { background:#ffe8e8; }
     .score { font-size:32px; font-weight:800; }
     .sub { color:#4b5563; margin-top:4px; font-size:13px; }
+
+    /* Row layout for A and B users*/
     .row { display:flex; gap:16px; flex-wrap:wrap; margin-top:12px; }
+    
+    /* Creating the user interface */
     .card { flex:1; min-width:260px; background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:12px; }
+    
+    /* Showing the progress point */
     .bar { height:14px; background:#e5e7eb; border-radius:999px; overflow:hidden; margin-top:6px; }
     .fill { height:100%; width:0%; background:#ef4444; transition:width 200ms ease; }
     ul { margin:8px 0 0; padding-left:18px; }
@@ -27,16 +43,17 @@
   </style>
 </head>
 <body>
+  <!-- Guiding the users on what to do-->
   <div class="container">
     <h1>Conversation Toxicity Analyzer</h1>
     <p class="hint">Paste a conversation like <code>A: message</code> and <code>B: message</code>.</p>
-
+  <!-- The place for the user to paste the text with demos-->
     <textarea id="conversationInput">A: Please stop messaging me like this.
 B: You're annoying.
 A: I'm going to pause this conversation.</textarea>
-
+    <!-- Activating the analyze button after the text is pasted -->
     <button onclick="analyze()">Analyze</button>
-
+    <!-- Creating the templates for both users A and B -->
     <div id="results" class="results">
       <div class="score" id="overallScore">Score: 0/100</div>
       <div class="sub" id="severityText">Severity: —</div>
@@ -61,19 +78,20 @@ A: I'm going to pause this conversation.</textarea>
       <div class="muted"><b>De-escalation suggestion:</b> <span id="deescText">—</span></div>
     </div>
   </div>
-
+  
   <script>
-    // Normalize: lowercase + remove extra punctuation spacing
+    // Showing lowercase and rm extra punctuation spacing
     function normalize(s){
       return s
         .toLowerCase()
         .replace(/[“”]/g, '"')
         .replace(/[’]/g, "'")
-        .replace(/[^a-z0-9'"\s]/g, " ")  // remove most punctuation
+        .replace(/[^a-z0-9'"\s]/g, " ")  
         .replace(/\s+/g, " ")
         .trim();
     }
 
+    /* Analyze the text as an array -- makes raw text eligible to analyze*/
     function parseConversation(raw){
       const lines = raw.split("\n").map(l => l.trim()).filter(Boolean);
       const convo = [];
@@ -88,8 +106,7 @@ A: I'm going to pause this conversation.</textarea>
       return convo;
     }
 
-    // Phrase groups with weights
-    // (Keep this small for demo. You can expand later.)
+    /* Specifying categories and implementing points*/
     const RULES = [
       {
         name: "Threat/Violence",
@@ -178,6 +195,8 @@ A: I'm going to pause this conversation.</textarea>
       }
     ];
 
+    /* iterates through the category and finds the specific
+    prompt -- pattern matching */
     function scoreMessage(msg){
       const m = normalize(msg);
       let score = 0;
@@ -185,22 +204,25 @@ A: I'm going to pause this conversation.</textarea>
 
       for (const rule of RULES){
         for (const p of rule.phrases){
-          // simple substring match (works well for phrase lists)
+          // If the word hits the category add the counter
           if (m.includes(normalize(p))){
             score += rule.weight;
             flags.push(rule.name);
-            break; // only count one hit per category per message
+            break; 
           }
         }
       }
 
-      // Cap per-message so 1 message doesn't instantly go over 100
+      // Capping the score so as to not exceed a 100
       score = Math.min(score, 60);
       return { score, flags };
     }
-
+    
     function clamp01(n){ return Math.max(0, Math.min(100, n)); }
 
+    /* pattern matches the level of severity to the prompt message 
+    thats needed for advising the user 
+    */
     function severityFromTotal(total){
       if (total <= 15) return { sev: "Safe", cls: "safe", action: "No action needed.", deesc: "Keep it calm or ignore." };
       if (total <= 35) return { sev: "Mild", cls: "mild", action: "Consider muting/ignoring.", deesc: "Short neutral response or pause." };
@@ -208,6 +230,7 @@ A: I'm going to pause this conversation.</textarea>
       return { sev: "Dangerous", cls: "dangerous", action: "Block/report; seek trusted help if needed.", deesc: "‘I’m stepping away now. If this continues, I’ll block/report.’" };
     }
 
+    /* Removing duplicates*/
     function uniqueTop(arr){
       // keep order but remove duplicates
       const seen = new Set();
@@ -218,16 +241,21 @@ A: I'm going to pause this conversation.</textarea>
       return out.slice(0, 4);
     }
 
+    /* Setting the targets on each category and picking accordingly*/ 
     function setFlagsList(ulId, flags){
       const ul = document.getElementById(ulId);
       ul.innerHTML = "";
       const top = uniqueTop(flags);
+
+      /* If not harmful show a dash*/
       if (top.length === 0){
         const li = document.createElement("li");
         li.textContent = "—";
         ul.appendChild(li);
         return;
       }
+
+      // List the flags
       for (const f of top){
         const li = document.createElement("li");
         li.textContent = f;
@@ -235,6 +263,7 @@ A: I'm going to pause this conversation.</textarea>
       }
     }
 
+    /* Read the convo; parse into msg; evaluate the points and update the UI */
     function analyze(){
       const raw = document.getElementById("conversationInput").value.trim();
       const convo = parseConversation(raw);
@@ -250,33 +279,38 @@ A: I'm going to pause this conversation.</textarea>
         flagsPer[msg.speaker].push(...r.flags);
       }
 
+      //Get final scores
       const a = clamp01(per["A"] || 0);
       const b = clamp01(per["B"] || 0);
       const total = clamp01(a + b); // simple combine
 
+      // Determine the threat based on the score 
       const moreToxic = a > b ? "A" : (b > a ? "B" : "Equal");
       const sevObj = severityFromTotal(total);
 
-      // Render
+      // Results display 
       const results = document.getElementById("results");
       results.style.display = "block";
       results.className = "results " + sevObj.cls;
 
+      // Fill the textbox
       document.getElementById("overallScore").textContent = `Score: ${total}/100`;
       document.getElementById("severityText").textContent = `Severity: ${sevObj.sev}`;
       document.getElementById("moreToxicText").textContent = `More toxic: ${moreToxic}`;
 
+      // Update the scores 
       document.getElementById("scoreA").textContent = a;
       document.getElementById("scoreB").textContent = b;
       document.getElementById("barA").style.width = a + "%";
       document.getElementById("barB").style.width = b + "%";
 
+      // Update flags 
       setFlagsList("flagsA", flagsPer["A"] || []);
       setFlagsList("flagsB", flagsPer["B"] || []);
 
       document.getElementById("actionText").textContent = sevObj.action;
 
-      // Give de-escalation advice to the less toxic person
+      // Give advice 
       let target = "A";
       if (moreToxic === "A") target = "B";
       if (moreToxic === "B") target = "A";
